@@ -622,6 +622,12 @@ const effOf=(c,k)=>{let r=null;chgOf(c).forEach(x=>{if(x.from<=k)r=x});return r}
 const effWd=(c,k)=>{const r=effOf(c,k);return r?r.wd:c.wd};
 const effPat=(c,k)=>{const r=effOf(c,k);return r?(r.pat||{}):(c.pat||{})};
 const ttAt=(tt,c,k)=>{const r=effOf(c,k),dow=D(k).getDay();if(r){const t=(r.tm||{})[dow];return t&&t.start?{start:t.start,end:t.end||''}:null}return ttOne(tt,c.id,dow)};
+/* 진도 배수: 시간표 변경(c.chg[].pace={mode:'off'|'time'|'mult',mult,base,hw})이 적용된 날의 회당 진도량 배수(1~4). 변경이 없으면 항상 1 */
+const durTm=t=>{if(!t)return null;const a=minOf(t.start),b=minOf(t.end);return a!==null&&b!==null&&b>a?b-a:null};
+const paceOf=(c,k)=>{const r=effOf(c,k),p=r&&r.pace;if(!p||!p.mode||p.mode==='off')return 1;
+  const cl=v=>Math.min(4,Math.max(1,Math.round(v*100)/100));
+  if(p.mode==='mult')return cl(+p.mult||1);
+  const d=durTm((r.tm||{})[D(k).getDay()]),b=+p.base||+c.mins||90;return d?cl(d/b):1};
 function sched(c){
   const list=[];let d=D(c.start),n=0;const end=D(c.end);let endK=c.start;
   for(let i=0;i<800;i++){
@@ -860,7 +866,7 @@ function buildHw(c,bk,list,X){
   reg.forEach((x,i)=>{const o=c.days[x.k]||{},nx=reg[i+1];let we=false;
     if(nx){const d=D(x.k),e=D(nx.k);d.setDate(d.getDate()+1);while(d<e){if(d.getDay()===0||d.getDay()===6)we=true;d.setDate(d.getDate()+1)}}
     const pgo=(o.pg||{})[bk.id]||{},ps=+pgo.s||0,pe=+pgo.e||0;if(ps>0)cur=ps;
-    const amt=Math.max(1,+(we?h.we:h.wd)||1),me=pe>=cur?pe:(+((o.hwEnd||{})[bk.id])||0);
+    const amt=Math.max(1,Math.round((+(we?h.we:h.wd)||1)*((X.hwm&&X.hwm[x.k])||1))),me=pe>=cur?pe:(+((o.hwEnd||{})[bk.id])||0);
     let end=me>=cur?me:cur+amt-1;if(+h.total>0)end=Math.min(end,+h.total);
     if(end>=cur){res[x.k]={a:cur,e:end,we};cur=end+1}});
   return{res,opts:{},off:{},left:+h.total>0?Math.max(0,+h.total-cur+1):0};
@@ -945,6 +951,7 @@ function buildBook(c,bk,list,X){
   if(bk.course==='hw')return buildHw(c,bk,list,X);
   let rw=null;const res={},opts={},off={};const aft=bk.after&&X.per[bk.after]?(Object.keys(X.per[bk.after].res).sort().slice(-1)[0]||''):'',skipK=k=>!!((bk.from&&k<bk.from)||(aft&&k<=aft));let si=0,pend=null;const subs=[...bk.subs].map((S,i)=>[S,i]).sort((a,b)=>{const x=subSpan(a[0]),y=subSpan(b[0]);return (x?x[0]:1e9)-(y?y[0]:1e9)||a[1]-b[1]}).map(z=>z[0]),my=bk.course==='pre'?'pre':'cur';
   const rtm=rtOn(bk),us0=unitsOf(bk);
+  if(list.some(x=>x.g)){const lg=!rtm&&!us0.length;list=list.filter(x=>!x.g||(!lg&&!skipK(x.g)&&!hasMan(((c.days[x.g]||{}).pg||{})[bk.id])))}
   if(!rtm&&us0.length){const uq=us0.filter(u=>unitSession(bk,u));let qi=0,cur=null;
     list.forEach(({k,type})=>{
       if(type==='off'||skipK(k))return;const o=c.days[k]||{},cut=(o.cut||{})[bk.id],nx=cur||uq[qi];
@@ -996,7 +1003,8 @@ function buildBook(c,bk,list,X){
     let s=null;
     if(pend){s=pend;pend=null}else if(nx){si++;let cu=cut,dt=false;const dd=X.dts[k];
       if(!cu&&type==='reg'&&dd&&dd.scale<1){cu=dtCut(nx,c.cfg,dd.scale);dt=!!cu}
-      const pl=planSub(nx,c.cfg,cu);if(dt)pl[0].why=pl[0].why.replace('수동 끝 지점 적용',`데일리테스트 ${dd.min}분 → 용량 ${Math.round(dd.scale*100)}% 축소`);
+      const pm=type==='reg'&&X.mult&&X.mult[k]>1?X.mult[k]:1;if(pm>=1.5&&!cu)cu='f';
+      const pl=planSub(nx,c.cfg,cu);if(pm>1)pl[0].why+=' · 진도 배수 '+pm+'배'+(cu==='f'?' → 1·2차 분할 없이 한 번에':'');if(dt)pl[0].why=pl[0].why.replace('수동 끝 지점 적용',`데일리테스트 ${dd.min}분 → 용량 ${Math.round(dd.scale*100)}% 축소`);
       s=pl[0];pend=pl[1]||null}
     if(s){if(s.last)s.extra=s.sub.extra;res[k]=s}
   });
@@ -1048,10 +1056,21 @@ function build(c){
   list.forEach(x=>{types[x.k]=x.type;if(x.type==='reg')crs[x.k]=courseOf(c,x.k);
     const od=(c.days[x.k]||{}).dt||{},on=x.type==='off'?false:(od.on!==undefined?od.on:(x.type==='reg'&&c.dt.on));
     if(on){const min=od.min!==undefined?+od.min:+c.dt.min;dts[x.k]={on:true,min,when:od.when||c.dt.when,basis:od.basis||c.dt.basis||'prev',scale:x.type==='reg'?Math.max(.2,(c.mins-min)/c.mins):1}}});
-  const X={crs,dts,per};const rly=new Set(),pnd=[];['cur','pre'].forEach(my=>{const G=relayGroup(c,my);if(G){G.bks.forEach(b=>rly.add(b.id));pnd.push({G,my,done:false})}});
+  const mult={},hwm={},nsess={};let cr=0;
+  list.forEach(x=>{if(x.type!=='reg')return;const m=paceOf(c,x.k);mult[x.k]=m;const r=effOf(c,x.k);hwm[x.k]=r&&r.pace&&r.pace.hw?m:1;
+    if(m<=1){cr=0;nsess[x.k]=1;return}cr+=m;const n=Math.max(1,Math.floor(cr+1e-9));cr-=n;nsess[x.k]=n});
+  const xl=[];list.forEach(x=>{xl.push(x);for(let i=1;i<(nsess[x.k]||1);i++){const g=x.k+'#'+i;xl.push({k:g,type:'reg',g:x.k});crs[g]=crs[x.k]}});
+  const hasG=xl.length>list.length,LB=hasG?xl:list;
+  const X={crs,dts,per,mult,hwm};const rly=new Set(),pnd=[];['cur','pre'].forEach(my=>{const G=relayGroup(c,my);if(G){G.bks.forEach(b=>rly.add(b.id));pnd.push({G,my,done:false})}});
   const tryR=force=>{let ch=true;while(ch){ch=false;pnd.forEach(z=>{if(z.done)return;if(z.G.after&&!per[z.G.after]&&!force)return;if(z.G.after&&!per[z.G.after])z.G={...z.G,after:''};Object.assign(per,buildRelay(c,z.G,list,X,z.my));z.done=true;ch=true})}};
   tryR(false);
-  {let todo=c.books.filter(b=>b.course!=='hw'&&!rly.has(b.id)),g=0;while(todo.length&&g++<20){const ready=todo.filter(b=>!b.after||per[b.after]||(!todo.some(t=>t.id===b.after)&&!rly.has(b.after)));(ready.length?ready:todo).forEach(b=>{per[b.id]=buildBook(c,b,list,X)});const ids=(ready.length?ready:todo).map(b=>b.id);todo=todo.filter(b=>!ids.includes(b.id));tryR(false)}}tryR(true);
+  {let todo=c.books.filter(b=>b.course!=='hw'&&!rly.has(b.id)),g=0;while(todo.length&&g++<20){const ready=todo.filter(b=>!b.after||per[b.after]||(!todo.some(t=>t.id===b.after)&&!rly.has(b.after)));(ready.length?ready:todo).forEach(b=>{per[b.id]=buildBook(c,b,LB,X)});const ids=(ready.length?ready:todo).map(b=>b.id);todo=todo.filter(b=>!ids.includes(b.id));tryR(false)}}tryR(true);
+  if(hasG){const jn=(A,B,m)=>{if(!A)return B;if(!B||!A.rt||!B.rt)return A;let R;
+      if(A.rt.unit||B.rt.unit){const a=A.rt,b=B.rt,L=[...a.L,...b.L];R={...A,why:A.why+' · '+B.why,rt:{...a,L,lbl:a.lbl+' + '+b.lbl,hlbl:a.hlbl+', '+b.hlbl,title:a.title+' + '+b.title,lc:mergePg(L),hc:oneRg(a.hc+' '+b.hc),pe:b.pe,hhi:b.hhi}}}
+      else R=rtJoin(A,B);return R};
+    c.books.forEach(b=>{const P=per[b.id];if(!P||b.course==='hw'||rly.has(b.id))return;
+      xl.forEach(x=>{if(!x.g)return;const r=P.res[x.k];if(r){P.res[x.g]=jn(P.res[x.g],r);delete P.res[x.k]}delete P.opts[x.k];delete P.off[x.k]});
+      list.forEach(x=>{if(nsess[x.k]>1&&P.res[x.k]&&P.res[x.k].rt&&!/진도 배수/.test(P.res[x.k].why))P.res[x.k]={...P.res[x.k],why:P.res[x.k].why+' · 진도 배수 '+mult[x.k]+'배(수업 시간 연장)'}})})}
   c.books.filter(b=>b.course==='hw').forEach(b=>{per[b.id]=buildBook(c,b,list,X)});
   let last='';
   list.forEach(({k})=>{const sm=[...new Set(c.books.filter(b=>b.course!=='hw').map(b=>{const s=per[b.id].res[k];return s?(s.rt?s.rt.title:s.sub.name):''}).filter(Boolean))].join(' / ');
@@ -1176,7 +1195,7 @@ function buildHwEntries(c,bk,list,X){
     ents.forEach(e=>{if(rel.has(e.id))return;if(tn.some(n=>nameSim(e.name,n)>=0.6)){rel.add(e.id);for(let p=e.s;p<=e.e;p++)if(!seen.has(p)&&p>=skipBelow){seen.add(p);pend.push(p)}}});
     if(nx){const d=D(x.k),e2=D(nx.k);d.setDate(d.getDate()+1);while(d<e2){if(d.getDay()===0||d.getDay()===6)we=true;d.setDate(d.getDate()+1)}}
     const pgo=(o.pg||{})[bk.id]||{},ps=+pgo.s||0,pe=+pgo.e||0;if(ps>0)skipBelow=Math.max(skipBelow,ps);if(skipBelow>0)pend=pend.filter(p=>p>=skipBelow);
-    const amt=Math.max(1,+(we?h.we:h.wd)||1),me=pe>0?pe:(+((o.hwEnd||{})[bk.id])||0);
+    const amt=Math.max(1,Math.round((+(we?h.we:h.wd)||1)*((X.hwm&&X.hwm[x.k])||1))),me=pe>0?pe:(+((o.hwEnd||{})[bk.id])||0);
     let n=0;if(me>0){while(n<pend.length&&pend[n]<=me)n++}else n=Math.min(amt,pend.length);
     const got=pend.splice(0,n);
     if(got.length)res[x.k]={a:Math.min(...got),e:Math.max(...got),we};
@@ -1568,8 +1587,8 @@ function App(){
     </span>};
   /* 시간표 변경 예약 (c.chg) */
   const tmRef=(cl,ref,dow)=>{const r=effOf(cl,ref);return r?((r.tm||{})[dow]||null):ttOne(st.tt,cl.id,dow)};
-  const chgNew=()=>{const ref=iso(new Date()),wd=WK.filter(d=>effWd(c,ref).includes(d)),tm={},pat={};wd.forEach(d=>{const t=tmRef(c,ref,d);tm[d]={start:t&&t.start||'',end:t&&t.end||''};pat[d]=effPat(c,ref)[d]||'cur'});setChgEd({id:null,from:'',wd,tm,pat,err:''})};
-  const chgEdit=x=>setChgEd({id:x.id,from:x.from,wd:WK.filter(d=>x.wd.includes(d)),tm:JSON.parse(JSON.stringify(x.tm||{})),pat:{...(x.pat||{})},err:''});
+  const chgNew=()=>{const ref=iso(new Date()),wd=WK.filter(d=>effWd(c,ref).includes(d)),tm={},pat={};wd.forEach(d=>{const t=tmRef(c,ref,d);tm[d]={start:t&&t.start||'',end:t&&t.end||''};pat[d]=effPat(c,ref)[d]||'cur'});setChgEd({id:null,from:'',wd,tm,pat,pace:{mode:'off',mult:1.5,base:c.mins||90,hw:false},err:''})};
+  const chgEdit=x=>setChgEd({id:x.id,from:x.from,wd:WK.filter(d=>x.wd.includes(d)),tm:JSON.parse(JSON.stringify(x.tm||{})),pat:{...(x.pat||{})},pace:{mode:'off',mult:1.5,base:c.mins||90,hw:false,...(x.pace||{})},err:''});
   const chgDel=id=>confirm2('cg'+id,'한 번 더 [변경 취소(삭제)]를 누르면 원래 시간표로 되돌립니다.',()=>{upd(x=>{const a=(x.chg||[]).filter(z=>z.id!==id),o={...x};if(a.length)o.chg=a;else delete o.chg;return o});setMsg('시간표 변경을 취소하고 원래 시간표로 되돌렸습니다.')});
   const chgTog=w=>{const d=chgEd,on=d.wd.includes(w);let wd,tm={...d.tm},pat={...d.pat};if(on)wd=d.wd.filter(x=>x!==w);else{wd=WK.filter(x=>x===w||d.wd.includes(x));const src=d.wd.map(x=>d.tm[x]).find(t=>t&&t.start&&t.end)||{start:'16:00',end:addMin('16:00',c.mins||90)};if(!(tm[w]&&tm[w].start))tm[w]={start:src.start,end:src.end};pat[w]=pat[w]||'cur'}setChgEd({...d,wd,tm,pat,err:''})};
   const chgTm=(w,f,v)=>{const d=chgEd,t={...(d.tm[w]||{start:'',end:''}),[f]:v};if(f==='start'&&!t.end)t.end=addMin(v,c.mins||90);setChgEd({...d,tm:{...d.tm,[w]:t},err:''})};
@@ -1578,9 +1597,11 @@ function App(){
     if(!d.wd.length)return er('수업 요일을 한 개 이상 선택해 주세요.');
     for(const w of d.wd){const t=d.tm[w];if(!t||!t.start||!t.end||!durOf(t))return er(DOW[w]+'요일의 시작·종료 시간을 올바르게 입력해 주세요. (종료가 시작보다 늦어야 합니다)')}
     const ent={id:d.id||uid(),from:d.from,wd:[...d.wd].sort(),tm:{},pat:{}};d.wd.forEach(w=>{ent.tm[w]={start:d.tm[w].start,end:d.tm[w].end};ent.pat[w]=d.pat[w]||'cur'});
+    {const p=d.pace||{};if(p.mode==='mult'){const m=+p.mult;if(!(m>=1&&m<=4))return er('진도 배수는 1~4 사이로 입력해 주세요. (예: 1.5, 2)');ent.pace={mode:'mult',mult:Math.round(m*100)/100,hw:!!p.hw}}
+     else if(p.mode==='time'){const b=+p.base;if(!(b>=20&&b<=400))return er('기준 수업 시간(분)을 20~400 사이로 입력해 주세요.');ent.pace={mode:'time',base:Math.round(b),hw:!!p.hw}}}
     upd(x=>{const a=(x.chg||[]).filter(z=>z.id!==ent.id&&z.from!==ent.from);a.push(ent);a.sort((p,q)=>p.from.localeCompare(q.from));return{...x,chg:a}});
     setChgEd(null);setMsg(ent.from+'부터 새 시간표로 적용했습니다. 이전 날짜는 그대로이고, 이후 진도·과제는 자동으로 다시 배분됩니다.')};
-  const chgTxt=x=>{const ds=WK.filter(d=>x.wd.includes(d)),ts=ds.map(d=>{const t=(x.tm||{})[d];return t?mkTime(t.start,t.end):''}),same=ts.every(t=>t===ts[0]);return x.from+'부터 '+(same?ds.map(d=>DOW[d]).join('·')+' '+(ts[0]||''):ds.map((d,i)=>DOW[d]+' '+ts[i]).join(' / '))+'로 변경 적용됨'};
+  const chgTxt=x=>{const ds=WK.filter(d=>x.wd.includes(d)),ts=ds.map(d=>{const t=(x.tm||{})[d];return t?mkTime(t.start,t.end):''}),same=ts.every(t=>t===ts[0]);return x.from+'부터 '+(same?ds.map(d=>DOW[d]).join('·')+' '+(ts[0]||''):ds.map((d,i)=>DOW[d]+' '+ts[i]).join(' / '))+'로 변경 적용됨'+(x.pace&&x.pace.mode==='mult'?' · 회당 진도 '+x.pace.mult+'배':x.pace&&x.pace.mode==='time'?' · 회당 진도 수업시간 비례(기준 '+x.pace.base+'분)':'')};
   const ChgModal=()=>{const d=chgEd;if(!d)return null;const prev=chgOf(c).filter(z=>z.id!==d.id&&d.from&&z.from<d.from).pop();
     return <div className="mask" onClick={()=>setChgEd(null)}><div className="modal chgm" onClick={e=>e.stopPropagation()}>
       <div className="row"><h3 style={{flex:1}}>{d.id?'시간표 변경 수정':'특정 날짜부터 시간표 변경'}</h3><button className="s mh" title="닫기" onClick={()=>setChgEd(null)}><Ic n="X"/></button></div>
@@ -1590,6 +1611,15 @@ function App(){
       <div className="dtimes"><div className="dth"><b>요일별 수업 시간</b></div>
         {d.wd.length===0&&<div className="mu">수업 요일을 선택하면 요일마다 시간을 입력할 수 있습니다.</div>}
         {d.wd.map(w=>{const t=d.tm[w]||{start:'',end:''},dm=durOf(t),bad=t.start&&t.end&&!dm;return <div className="dtr" key={w}><b className="dtd">{DOW[w]}</b><div className="dtb"><TimeInput label={DOW[w]+'요일 시작'} value={t.start} onChange={x=>chgTm(w,'start',x)}/><span className="dtg"><span className="mu">~</span><TimeInput label={DOW[w]+'요일 종료'} value={t.end} onChange={x=>chgTm(w,'end',x)}/></span><span className={bad?'warn':'mu'}>{dm?dm+'분':bad?'종료가 시작보다 늦어야 합니다':''}</span></div></div>})}</div>
+      {(()=>{const p=d.pace||{mode:'off'},up=o=>setChgEd({...d,pace:{...p,...o},err:''});
+        const pv=d.wd.map(w=>{const dm=durTm(d.tm[w]),b=+p.base||c.mins||90;return dm?{w,dm,m:Math.min(4,Math.max(1,Math.round(dm/b*100)/100))}:null}).filter(Boolean);
+        return <div style={{marginTop:10}}><div className="fl" style={{marginBottom:4}}>회당 진도량 <span className="mu">(수업 시간이 길어지는 방학·특강용)</span></div>
+        <select aria-label="회당 진도량 방식" value={p.mode||'off'} onChange={e=>up({mode:e.target.value})}><option value="off">기존과 동일 (1배)</option><option value="time">수업 시간에 비례해 자동 조절</option><option value="mult">진도 배수 직접 입력</option></select>
+        {p.mode==='time'&&<div style={{marginTop:6}}><label className="nl">기준 수업 시간(분)<input type="number" min="20" max="400" step="5" value={p.base} onChange={e=>up({base:e.target.value})} style={{width:80}}/></label>
+          <div className="mu" style={{marginTop:4}}>{pv.length?pv.map(z=>DOW[z.w]+' '+z.dm+'분 → '+z.m+'배').join(' · '):'요일별 시간을 입력하면 배수가 계산됩니다.'} (기준보다 짧으면 1배)</div></div>}
+        {p.mode==='mult'&&<div style={{marginTop:6}}><label className="nl">진도 배수<input type="number" min="1" max="4" step="0.25" value={p.mult} onChange={e=>up({mult:e.target.value})} style={{width:80}}/><span className="mu">배 (1.5, 2 등)</span></label></div>}
+        {p.mode&&p.mode!=='off'&&<div style={{marginTop:6}}><label className="nl" style={{gap:6}}><input type="checkbox" checked={!!p.hw} onChange={e=>up({hw:e.target.checked})}/>숙제 분량(교재별 회당 숙제)에도 같은 배수 적용</label>
+          <div className="mu" style={{marginTop:4}}>이 변경의 적용 시작일부터 다음 시간표 변경 전까지 적용됩니다. 방학이 끝나면 '1배' 변경을 하나 더 예약하세요. 배수 적용 후 완강 예정일은 자동으로 다시 계산됩니다.</div></div>}</div>})()}
       {d.wd.length>0&&<div style={{marginTop:10}}><div className="fl" style={{marginBottom:4}}>현행/선행 배분 <span className="mu">(병행 반일 때만 바꾸세요)</span></div>{d.wd.map(w=><label className="nl" key={w}>{DOW[w]}요일<select value={d.pat[w]||'cur'} onChange={e=>setChgEd({...d,pat:{...d.pat,[w]:e.target.value}})}><option value="cur">현행</option><option value="pre">선행</option><option value="both">현행+선행 병행</option></select></label>)}</div>}
       {prev&&<div className="mu" style={{marginTop:8}}>앞선 변경({prev.from}부터)이 있으면 이 시작일 직전까지만 유지됩니다.</div>}
       {d.err&&<div className="warn" style={{marginTop:8}}>{d.err}</div>}
