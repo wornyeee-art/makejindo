@@ -285,6 +285,7 @@ td>input{width:100%;border-color:transparent;background:transparent}td .seg{marg
  .app,.mainc,.lay{display:block!important;height:auto!important;overflow:visible!important;padding:0!important}.card{border:0;padding:0}
  .cal{display:grid;border-left:1px solid #ddd;border-top:1px solid #ddd}.cell,.emp{border:0;border-right:1px solid #ddd;border-bottom:1px solid #ddd;border-radius:0}.cell{min-height:80px;break-inside:avoid;padding:4px;align-items:stretch}.cell .evc,.cell .gvb{display:block}.wdy{break-inside:avoid}
  .evc,.wcx,.tte,.gvb{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.lgbar{flex-wrap:wrap}.lgbar>span{flex:1 1 220px;min-width:0}.lgm{width:min(400px,100%)}
 </style>
 </head>
 <body>
@@ -985,7 +986,27 @@ const sbCleanKey=k=>String(k||'').replace(/[\s"'`“”‘’\u200b-\u200d\u2060
 const sbCleanUrl=u=>String(u||'').replace(/[\s\u200b-\u200d\ufeff]/g,'').replace(/\/(rest|auth|realtime|storage)\/v1.*$/i,'').replace(/\/+$/,'');
 const sbCfg=()=>{try{const o=JSON.parse(localStorage.getItem(SBK));if(o&&o.url&&o.key)return{url:sbCleanUrl(o.url),key:sbCleanKey(o.key),room:(String(o.room||'').trim())||'my-academy'}}catch(e){}return SB_DEF?{...SB_DEF,room:SB_DEF.room||'my-academy'}:null};
 /* 새 Publishable key(sb_publishable_...)는 JWT가 아니므로 apikey 헤더로만 보냅니다. (예전 anon JWT eyJ... 키만 Authorization: Bearer도 함께 보냄) */
-const sbHdr=(key,x)=>({apikey:key,...(/^eyJ/.test(key)?{Authorization:'Bearer '+key}:{}),'Content-Type':'application/json',...(x||{})});
+const sbHdr=(key,x)=>({apikey:key,'Content-Type':'application/json',...(x||{})});
+/* ───── Supabase 로그인: 데이터는 로그인한 본인(owner)만 읽고 쓸 수 있습니다. 비밀번호는 저장하지 않고 로그인 토큰만 이 기기에 둡니다. ───── */
+const SBA='tcur_sb_auth',SB_LOGIN='SB_LOGIN';
+const sbSes=cfg=>{try{const o=JSON.parse(localStorage.getItem(SBA));return o&&o.url===cfg.url&&o.rt?o:null}catch(e){return null}};
+const sbSesSet=o=>{try{o?localStorage.setItem(SBA,JSON.stringify(o)):localStorage.removeItem(SBA)}catch(e){}};
+const sbAuth=async(cfg,path,body,tok)=>{try{return await fetch(cfg.url+'/auth/v1/'+path,{method:'POST',headers:sbHdr(cfg.key,tok?{Authorization:'Bearer '+tok}:{}),body:JSON.stringify(body||{})})}catch(e){throw new Error(await sbWhy(cfg,e))}};
+const sbKeep=(cfg,j)=>{const o={url:cfg.url,at:j.access_token,rt:j.refresh_token,exp:Date.now()+(+j.expires_in||3600)*1000,email:(j.user&&j.user.email)||''};sbSesSet(o);return o};
+async function sbLogin(cfg,email,password){
+  const r=await sbAuth(cfg,'token?grant_type=password',{email,password});let j={};try{j=await r.json()}catch(e){}
+  if(r.ok&&j.access_token)return sbKeep(cfg,j);
+  const c=j.error_code||j.error||'';
+  throw new Error(c==='invalid_credentials'||c==='invalid_grant'?'이메일 또는 비밀번호가 맞지 않습니다.':c==='email_not_confirmed'?'이메일 확인이 끝나지 않은 계정입니다. Supabase의 Authentication → Users에서 확인 처리해 주세요.':r.status===429?'시도가 너무 많습니다. 잠시 후 다시 해 주세요.':'로그인하지 못했습니다. (HTTP '+r.status+(j.msg?' · '+j.msg:'')+')')}
+let sbRef=null;
+const sbTok=async cfg=>{const o=sbSes(cfg);if(!o)throw new Error(SB_LOGIN);if(o.exp-Date.now()>60000)return o.at;
+  if(!sbRef)sbRef=(async()=>{const r=await sbAuth(cfg,'token?grant_type=refresh_token',{refresh_token:o.rt});
+    if(r.ok)return sbKeep(cfg,await r.json()).at;
+    const n=sbSes(cfg);if(n&&n.rt!==o.rt)return n.at; /* 다른 탭이 먼저 갱신한 경우 */
+    if(r.status>=400&&r.status<500&&r.status!==429){sbSesSet(null);throw new Error(SB_LOGIN)}
+    throw new Error('로그인 갱신 실패 (HTTP '+r.status+')')})().finally(()=>{sbRef=null});
+  return sbRef};
+const sbLogout=async cfg=>{const o=sbSes(cfg);sbSesSet(null);if(o)try{await sbAuth(cfg,'logout?scope=local',{},o.at)}catch(e){}};
 const sbLog=(...a)=>{try{console.warn('[Supabase]',...a)}catch(e){}};
 if(typeof document!=='undefined')document.addEventListener('securitypolicyviolation',e=>{if(/connect-src/.test(e.violatedDirective||''))window.__sbCsp=String(e.blockedURI||'blocked')});
 async function sbWhy(cfg,e){
@@ -999,11 +1020,11 @@ async function sbWhy(cfg,e){
   else{let reach=false;try{await fetch(cfg.url+'/auth/v1/health',{mode:'no-cors',cache:'no-store'});reach=true}catch(x){}
     m=reach?'[브라우저 차단(CORS)] 서버에는 도달했지만 브라우저가 응답을 막았습니다. 광고 차단·보안 확장 프로그램을 끄고, 키와 URL이 같은 프로젝트의 것인지 확인하세요.':'[서버 접속 불가] 서버에 도달하지 못했습니다. 프로젝트 주소 오타, 프로젝트 일시중지(무료 플랜), 네트워크·방화벽, 광고 차단 확장 프로그램, 페이지 보안 정책(CSP) 차단 중 하나일 수 있습니다.'}
   window.__sbWhy={t:now,m};sbLog(m,e);return m}
-const sbReq=async(cfg,path,opt)=>{const o=opt||{},ac=typeof AbortController!=='undefined'?new AbortController():null,tm=ac?setTimeout(()=>ac.abort(),15000):0;
-  try{return await fetch(cfg.url+'/rest/v1/'+SB_TB+path,{...o,signal:ac?ac.signal:undefined,headers:sbHdr(cfg.key,o.headers)})}
+const sbReq=async(cfg,path,opt)=>{const o=opt||{},tk=await sbTok(cfg),ac=typeof AbortController!=='undefined'?new AbortController():null,tm=ac?setTimeout(()=>ac.abort(),15000):0;
+  try{return await fetch(cfg.url+'/rest/v1/'+SB_TB+path,{...o,signal:ac?ac.signal:undefined,headers:sbHdr(cfg.key,{Authorization:'Bearer '+tk,...(o.headers||{})})})}
   catch(e){throw new Error(await sbWhy(cfg,e))}finally{clearTimeout(tm)}};
 const sbErrTxt=async r=>{let t='';try{t=(await r.text()).slice(0,200)}catch(e){}const c=r.status;let h='';
-  if(c===401||c===403)h='키가 올바르지 않거나 접근 권한이 없습니다. Publishable key 전체를 복사했는지, 테이블의 RLS 정책(anon all)이 있는지 확인하세요.';
+  if(c===401||c===403)h='이 계정에 접근 권한이 없습니다. 클라우드 동기화 설정의 [본인 전용 설정 SQL]을 이 로그인 이메일로 실행했는지, 키가 맞는지 확인하세요.';
   else if(c===404||/PGRST205|42P01|does not exist|Could not find the table/i.test(t))h='테이블 '+SB_TB+'을(를) 찾지 못했습니다. 아래 SQL을 SQL Editor에서 먼저 실행하세요.';
   else if(c===400||c===406||/column|PGRST1|42703/i.test(t))h='테이블 칸 구성(id, data)이 앱과 다릅니다. 아래 SQL의 구조로 만들어 주세요.';
   else if(c>=500||/paus/i.test(t))h='Supabase 서버 오류이거나 프로젝트가 일시중지된 상태일 수 있습니다. 대시보드에서 프로젝트 상태를 확인하세요.';
@@ -1018,17 +1039,45 @@ async function sbBackend(cfg){
       /* 실시간(Realtime) 구독: 다른 기기에서 저장하면 바로 알림을 받습니다. 끊기면 자동 재연결하고, 위 15초 확인이 보조로 계속 동작합니다. */
       let ws=null,hb=null,rc=null,dead=false,n=0;
       const open=()=>{if(dead)return;try{ws=new WebSocket(cfg.url.replace(/^http/,'ws')+'/realtime/v1/websocket?apikey='+encodeURIComponent(cfg.key)+'&vsn=1.0.0')}catch(e){return}
-        ws.onopen=()=>{n=0;ws.send(JSON.stringify({topic:'realtime:jindo-'+cfg.room,event:'phx_join',ref:'1',payload:{config:{broadcast:{self:false},presence:{key:''},postgres_changes:[{event:'*',schema:'public',table:SB_TB,filter:'id=eq.'+cfg.room}]},access_token:cfg.key}}));
-          clearInterval(hb);hb=setInterval(()=>{try{ws.send(JSON.stringify({topic:'phoenix',event:'heartbeat',payload:{},ref:'hb'}))}catch(e){}},25000)};
+        ws.onopen=async()=>{n=0;let tk;try{tk=await sbTok(cfg)}catch(e){try{ws.close()}catch(x){}return}if(ws.readyState!==1)return;ws.send(JSON.stringify({topic:'realtime:jindo-'+cfg.room,event:'phx_join',ref:'1',payload:{config:{broadcast:{self:false},presence:{key:''},postgres_changes:[{event:'*',schema:'public',table:SB_TB,filter:'id=eq.'+cfg.room}]},access_token:tk}}));
+          clearInterval(hb);hb=setInterval(async()=>{try{ws.send(JSON.stringify({topic:'phoenix',event:'heartbeat',payload:{},ref:'hb'}));const t2=await sbTok(cfg);if(t2!==tk){tk=t2;ws.send(JSON.stringify({topic:'realtime:jindo-'+cfg.room,event:'access_token',ref:'t',payload:{access_token:tk}}))}}catch(e){}},25000)};
         ws.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m.event==='phx_reply'&&m.topic&&m.topic.indexOf('realtime:')===0){window.__sbRT=m.payload&&m.payload.status==='ok'?'on':'fail'}
           else if(m.event==='postgres_changes'){const rec=m.payload&&m.payload.data&&m.payload.data.record,ts=rec&&rec.data&&rec.data.ts;cb({ts:ts?+ts:-1})}}catch(e){}};
         ws.onclose=()=>{window.__sbRT='off';clearInterval(hb);if(dead)return;clearTimeout(rc);rc=setTimeout(open,Math.min(30000,3000*(++n)))};ws.onerror=()=>{try{ws.close()}catch(e){}}};
       open();
       return()=>{dead=true;clearInterval(t);clearInterval(hb);clearTimeout(rc);try{ws&&ws.close()}catch(e){}}}}}
-const SB_SQL="create table if not exists public.jindo_data (\n  id text primary key,\n  data jsonb,\n  updated_at timestamptz default now()\n);\nalter table public.jindo_data enable row level security;\ndrop policy if exists \"anon all\" on public.jindo_data;\ncreate policy \"anon all\" on public.jindo_data for all to anon using (true) with check (true);\ndo $$ begin\n  alter publication supabase_realtime add table public.jindo_data;\nexception when duplicate_object then null; end $$;";
+const SB_SQL=`do $$
+declare
+  my_email text := '여기에_로그인_이메일';
+  my_id uuid;
+  p record;
+begin
+  select id into my_id from auth.users where lower(email) = lower(trim(my_email));
+  if my_id is null then
+    raise exception '이 이메일의 사용자가 없습니다. Authentication > Users 에서 먼저 만들어 주세요: %', my_email;
+  end if;
+  create table if not exists public.jindo_data (
+    id text primary key, data jsonb, updated_at timestamptz default now()
+  );
+  alter table public.jindo_data add column if not exists owner uuid;
+  alter table public.jindo_data alter column owner set default auth.uid();
+  update public.jindo_data set owner = my_id;
+  alter table public.jindo_data enable row level security;
+  for p in select policyname from pg_policies where schemaname = 'public' and tablename = 'jindo_data' loop
+    execute format('drop policy %I on public.jindo_data', p.policyname);
+  end loop;
+  create policy "owner only" on public.jindo_data for all to authenticated
+    using ((select auth.uid()) = owner) with check ((select auth.uid()) = owner);
+  revoke all on public.jindo_data from anon, public;
+  grant select, insert, update, delete on public.jindo_data to authenticated;
+  begin
+    alter publication supabase_realtime add table public.jindo_data;
+  exception when duplicate_object or undefined_object then null;
+  end;
+end $$;`;
 const CH=60000;
 async function pickBE(){
-  window.__sbS='off';{const sc=sbCfg();if(sc){try{const b=await sbBackend(sc);window.__sbS='ok';return b}catch(e){window.__sbS='fail:'+(e&&e.message?e.message:String(e))}}}
+  window.__sbS='off';{const sc=sbCfg();if(sc){try{const b=await sbBackend(sc);window.__sbS='ok';return b}catch(e){window.__sbS=e&&e.message===SB_LOGIN?'login':'fail:'+(e&&e.message?e.message:String(e))}}}
   try{if(window.storage&&typeof window.storage.get==='function'&&typeof window.storage.set==='function'){await window.storage.set('tcur_probe','1');
     return{name:'storage',read:async k=>{try{const r=await window.storage.get(k);return r&&r.value!==undefined?r.value:null}catch(e){return null}},write:(k,s)=>window.storage.set(k,s),watch:cb=>{const t=setInterval(async()=>{try{const m=await window.storage.get('app_meta');if(m&&m.value)cb(JSON.parse(m.value))}catch(e){}},20000);return()=>clearInterval(t)}}}}catch(e){}
   try{const cl=window.claude;if(cl&&cl.use){const db=await cl.use('db'),user=await cl.use('user');if(db&&user){const id=await user.id();if(id){const col=db.collection('data/users/'+id);
@@ -1070,15 +1119,18 @@ function App(){
   SR.current.st=st;SR.current.lib=lib;SR.current.cp=cpre;
   const applyRemote=(o)=>{const n=normState(o.st);if(!n)return;try{const cur=localStorage.getItem('tcur_v2');if(cur)localStorage.setItem('tcur_prebak',cur)}catch(e){}SR.current.applying=true;SR.current.ts=o.ts;setSt(s=>({...n,todo:n.todo||s.todo,cur:n.classes[s.cur]?s.cur:n.cur}));if(Array.isArray(o.lib))setLib(o.lib);if(Array.isArray(o.cp))setCpre(o.cp);try{localStorage.setItem('tcur_ts',String(o.ts))}catch(e){}};
   const pushCloud=async(ts)=>{const R=SR.current;if(!R.be)return;if(R.busy){R.dirty=true;return}R.busy=true;setSync('saving');
-    try{do{R.dirty=false;const t=ts||Date.now();R.ts=t;await saveCloud(R.be,{ts:t,st:{classes:R.st.classes,tt:R.st.tt,ex:R.st.ex,gv:R.st.gv,gc:R.st.gc,cur:R.st.cur},lib:R.lib,cp:R.cp});ts=0}while(R.dirty);setSync('ok')}catch(e){setSync('local')}R.busy=false};
-  const[syncKey,setSyncKey]=useState(0),[sbStat,setSbStat]=useState('off'),[sbOpen,setSbOpen]=useState(false),[sbF,setSbF]=useState({url:'',key:'',room:'my-academy'}),[sbMsg,setSbMsg]=useState('');
+    try{do{R.dirty=false;const t=ts||Date.now();R.ts=t;await saveCloud(R.be,{ts:t,st:{classes:R.st.classes,tt:R.st.tt,ex:R.st.ex,gv:R.st.gv,gc:R.st.gc,cur:R.st.cur},lib:R.lib,cp:R.cp});ts=0}while(R.dirty);setSync('ok')}catch(e){setSync('local');if(R.be&&R.be.name==='supabase'){if(e&&e.message===SB_LOGIN){R.ready=false;setSbStat('login')}else setSbStat('fail:'+(e&&e.message||e))}}R.busy=false};
+  const[syncKey,setSyncKey]=useState(0),[sbStat,setSbStat]=useState('off'),[sbOpen,setSbOpen]=useState(false),[sbF,setSbF]=useState({url:'',key:'',room:'my-academy'}),[sbMsg,setSbMsg]=useState(''),[lgOpen,setLgOpen]=useState(false),[lgF,setLgF]=useState({email:'',pw:''}),[lgErr,setLgErr]=useState(''),[lgBusy,setLgBusy]=useState(false),[sbAsk,setSbAsk]=useState(null);
   useEffect(()=>{let stop=null,dead=false;(async()=>{const R=SR.current;R.ready=false;R.be=null;setSync('init');const be=await pickBE();if(dead)return;setSbStat(window.__sbS||'off');setSbMsg('');
     if(!be){setSync('local');R.ready=false;return}
     try{const cloud=await loadCloud(be),lts=+(localStorage.getItem('tcur_ts')||0);if(dead)return;R.be=be;
       if(!cloud){R.ready=true;await pushCloud(Date.now())}
       else if(cloud.ts>=lts){applyRemote(cloud);R.ready=true;setSync('ok')}
+      else if(R.fresh){ /* 로그인 직후인데 이 기기 쪽이 더 최신: 덮어쓰지 않고 먼저 묻는다 */
+        const pick=await new Promise(r=>setSbAsk({ct:cloud.ts,lt:lts,r}));setSbAsk(null);if(dead)return;
+        if(pick==='cloud'){applyRemote(cloud);R.ready=true;setSync('ok')}else{R.ready=true;await pushCloud(lts)}}
       else{R.ready=true;await pushCloud(lts)}
-      stop=be.watch(async m=>{if(!m||m.ts===SR.current.ts||SR.current.busy)return;try{const c=await loadCloud(be);if(c&&c.ts!==SR.current.ts){applyRemote(c);setSync('ok')}}catch(e){}})
+      R.fresh=false;stop=be.watch(async m=>{if(!m||m.ts===SR.current.ts||SR.current.busy)return;try{const c=await loadCloud(be);if(c&&c.ts!==SR.current.ts){applyRemote(c);setSync('ok')}}catch(e){}})
     }catch(e){setSync('local')}})();return()=>{dead=true;try{stop&&stop()}catch(e){}}},[syncKey]);
   useEffect(()=>{const R=SR.current,ts=Date.now();try{localStorage.setItem('tcur_v2',JSON.stringify(st));localStorage.setItem('savedTextbooks',JSON.stringify(lib));localStorage.setItem('cornerPresets',JSON.stringify(cpre))}catch(e){}
     if(!R.mounted){R.mounted=true;return}
@@ -1089,8 +1141,8 @@ function App(){
     if(!dl){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download='커리큘럼_백업.json';a.click();return}
     await dl.save({filename:'커리큘럼_백업.json',data:new Blob([data],{type:'application/json'})});setMsg('백업 파일을 저장했습니다.')}catch(e){setMsg('백업 저장이 취소되었거나 실패했습니다.')}};
   const restore=f=>{if(!f)return;const r=new FileReader();r.onload=()=>{try{const o=JSON.parse(r.result),n=normState(o.st||o);if(!n)throw new Error('x');setSt(cu=>n.todo?n:{...n,todo:cu.todo});if(Array.isArray(o.lib))setLib(o.lib);if(Array.isArray(o.cp))setCpre(o.cp);setMsg('백업을 복원했습니다. 클라우드에도 자동 저장됩니다.')}catch(e){setMsg('복원 파일을 읽지 못했습니다. 백업 JSON 파일인지 확인하세요.')}};r.readAsText(f)};
-  const SYS={init:'연결 중',saving:'저장 중',ok:'동기화됨',local:'미설정'};
-  const SY={init:'연결 중...',saving:'저장 중...',ok:'클라우드 동기화됨',local:'동기화 미설정'},SYI={init:'Cloud',saving:'RefreshCw',ok:'Cloud',local:'Save'};
+  const SYS={init:'연결 중',saving:'저장 중',ok:'동기화됨',local:sbStat==='login'?'로그인 필요':sbStat.startsWith('fail')?'연결 실패':'미설정'};
+  const SY={init:'연결 중...',saving:'저장 중...',ok:'클라우드 동기화됨',local:sbStat==='login'?'로그인 필요':sbStat.startsWith('fail')?'클라우드 연결 실패':'동기화 미설정'},SYI={init:'Cloud',saving:'RefreshCw',ok:'Cloud',local:'Save'};
   const cl2=o=>JSON.parse(JSON.stringify(o));
   const saveToLib=()=>{if(!bk.rows.length&&!bk.roles.length){setMsg('코너 역할이나 소단원 분석이 끝난 교재를 저장해 주세요.');return}
     const e={lid:uid(),at:Date.now(),book:cl2(bk)};setLib(a=>[e,...a.filter(x=>x.book.name!==bk.name)]);setMsg('"'+bk.name+'" 교재를 내 교재 보관함에 저장했습니다. (같은 이름이 있으면 새 내용으로 바뀝니다)')};
@@ -1604,6 +1656,10 @@ function App(){
   const NAV=[['cal','CalendarDays','캘린더','캘린더'],['tt','Clock','시간표','시간표'],['rules','SlidersHorizontal','반·수업 규칙 설정','규칙 설정'],['books','Library','교재 관리','교재'],['detail','Flag','반 상세','반 상세']];
   const clsPage=page==='rules'||page==='books'||page==='detail',narrow=()=>window.innerWidth<=860;
   const closeMenu=e=>{const d=e.currentTarget.closest('details');if(d)d.removeAttribute('open')};
+  const doLogin=async e=>{e.preventDefault();const cfg=sbCfg();if(!cfg||lgBusy)return;setLgBusy(true);setLgErr('');
+    try{await sbLogin(cfg,lgF.email.trim(),lgF.pw);SR.current.fresh=true;setLgF({email:lgF.email,pw:''});setLgOpen(false);setSyncKey(k=>k+1)}catch(x){setLgErr(x.message||String(x))}setLgBusy(false)};
+  const doLogout=async()=>{const cfg=sbCfg();if(cfg)await sbLogout(cfg);setMsg('로그아웃했습니다. 이 기기에 남은 데이터는 그대로 보입니다.');setSyncKey(k=>k+1)};
+  const needLg=sbStat==='login'&&sync==='local',sbMail=(()=>{const g=sbCfg(),o=g&&sbSes(g);return o?o.email||'로그인됨':''})();
   const openSb=()=>{const o=sbCfg();setSbF({url:o?o.url:'',key:o?o.key:'',room:o?o.room:'my-academy'});setSbMsg('');setSbOpen(true)};
   return <div className={'app'+(side?'':' nosb')+(page!=='cal'?' set':'')}>
     <aside className="sb noprint">
@@ -1638,12 +1694,15 @@ function App(){
         <button onClick={e=>{closeMenu(e);csv()}}><Ic n="Download" s={16}/>엑셀(CSV) 저장</button>
         <button onClick={e=>{closeMenu(e);backup()}}><Ic n="Save" s={16}/>백업 (JSON 파일)</button>
         <button onClick={e=>{closeMenu(e);bkFile.current&&bkFile.current.click()}}><Ic n="Upload" s={16}/>백업 불러오기 (복원)</button>
+        {needLg&&<button onClick={e=>{closeMenu(e);setLgErr('');setLgOpen(true)}}><Ic n="Users" s={16}/>클라우드 로그인</button>}
+        {sbMail&&<button title={sbMail} onClick={e=>{closeMenu(e);doLogout()}}><Ic n="X" s={16}/>클라우드 로그아웃</button>}
         <button onClick={e=>{closeMenu(e);openSb()}}><Ic n={sbStat.startsWith('fail')?'AlertTriangle':'Cloud'} s={16}/>{sbStat.startsWith('fail')?'클라우드 연결 실패 · 확인':'클라우드 동기화 설정'}</button>
         <span className="mu"><Ic n="Printer"/>인쇄: Export → PDF</span></div></details>
       <input ref={bkFile} type="file" accept="application/json,.json" hidden onChange={e=>{restore(e.target.files[0]);e.target.value=''}}/>
     </header>
     <div className="lay">
     <main>
+      {needLg&&<div className="toast noprint lgbar"><Ic n="Cloud"/><span>로그인하면 클라우드에 저장된 내 수업 데이터를 불러옵니다. 지금은 이 기기에만 저장됩니다.</span><button className="pri" onClick={()=>{setLgErr('');setLgOpen(true)}}>로그인</button></div>}
       {msg&&<div className="toast noprint"><Ic n="Info"/>{msg}</div>}
       {(page==='rules'||page==='books'||page==='detail')&&<div className="row noprint clsrow">{Object.values(st.classes).map(cl=><button key={cl.id} className={'chip'+(cl.id===st.cur?' on':'')} onClick={()=>{setSt(s=>({...s,cur:cl.id}));setBi(null)}}><i className="dotb" style={{background:clsCol[cl.id]}}/>{cl.name}</button>)}<button className="chip" onClick={addClass}><Ic n="Plus" s={12}/>새 반</button></div>}
       {page==='rules'?<div className="sgrid"><div className="card sx"><h4><Ic n="Settings"/>수업 일정</h4>
@@ -1775,15 +1834,29 @@ function App(){
     </div></div>})()}
     {sbOpen&&<div className="mask" onClick={()=>setSbOpen(false)}><div className="modal" onClick={e=>e.stopPropagation()}>
       <div className="row"><h3 style={{flex:1}}>클라우드 동기화 설정 (Supabase)</h3><button className="s mh" onClick={()=>setSbOpen(false)}><Ic n="X"/></button></div>
-      <div className="mu" style={{marginBottom:8}}>입력한 접속 정보는 이 기기(브라우저)에만 저장됩니다. PC와 모바일에서 같은 Project URL·키·방 이름을 입력하면 같은 데이터를 함께 씁니다.</div>
+      <div className="mu" style={{marginBottom:8}}>입력한 접속 정보는 이 기기(브라우저)에만 저장됩니다. PC와 모바일에서 같은 Project URL·키·방 이름을 입력하고 같은 계정으로 로그인하면 같은 데이터를 함께 씁니다. 데이터는 로그인한 본인만 볼 수 있습니다.</div>
       <label className="fl">Project URL<input value={sbF.url} placeholder="https://xxxx.supabase.co" onChange={e=>setSbF({...sbF,url:e.target.value})}/></label>
       <label className="fl">Anon Public Key<input value={sbF.key} placeholder="sb_publishable_... (또는 예전 eyJ... 키)" onChange={e=>setSbF({...sbF,key:e.target.value})}/></label>
       <label className="fl">동기화 방 이름<input value={sbF.room} placeholder="my-academy" onChange={e=>setSbF({...sbF,room:e.target.value})}/></label>
-      <div className="kv"><span>현재 상태</span><b>{sbStat==='ok'?'Supabase 연결됨 · 테이블 '+SB_TB+(window.__sbRT==='on'?' · 실시간 켜짐':' · 실시간 연결 중(15초마다 확인)'):sbStat.startsWith('fail')?'연결 실패 · '+sbStat.slice(5):'설정 안 됨 (기존 방식으로 저장 중)'}</b></div>
+      <div className="kv"><span>현재 상태</span><b>{sbStat==='ok'?'Supabase 연결됨 · 테이블 '+SB_TB+(window.__sbRT==='on'?' · 실시간 켜짐':' · 실시간 연결 중(15초마다 확인)'):sbStat.startsWith('fail')?'연결 실패 · '+sbStat.slice(5):sbStat==='login'?'로그인 필요':'설정 안 됨 (기존 방식으로 저장 중)'}</b></div>
       {sbMsg&&<div className="mu" style={{margin:'6px 0'}}>{sbMsg}</div>}
-      <details style={{margin:'6px 0'}}><summary className="mu" style={{cursor:'pointer'}}>처음 한 번: Supabase 테이블·실시간 설정 (SQL Editor에 붙여넣기)</summary><pre style={{whiteSpace:'pre-wrap',fontSize:11,background:'var(--of)',borderRadius:8,padding:8,margin:'6px 0 0',userSelect:'all'}}>{SB_SQL}</pre></details>
+      <details style={{margin:'6px 0'}}><summary className="mu" style={{cursor:'pointer'}}>처음 한 번: 본인 전용 설정 SQL (이메일을 바꿔 SQL Editor에 붙여넣기)</summary><pre style={{whiteSpace:'pre-wrap',fontSize:11,background:'var(--of)',borderRadius:8,padding:8,margin:'6px 0 0',userSelect:'all'}}>{SB_SQL}</pre></details>
       <div className="row" style={{marginTop:10}}>{localStorage.getItem(SBK)&&<button onClick={()=>{try{localStorage.removeItem(SBK)}catch(e){}setSbMsg('연결 정보를 지웠습니다. 클라우드에 있던 데이터는 그대로 남아 있습니다.');setSyncKey(k=>k+1)}}>연결 해제</button>}<span style={{flex:1}}/><button onClick={()=>setSbOpen(false)}>닫기</button>
         <button className="pri" disabled={!sbF.url.trim()||!sbF.key.trim()} onClick={()=>{const o={url:sbCleanUrl(sbF.url),key:sbCleanKey(sbF.key),room:sbF.room.trim()||'my-academy'};if(!/^https:\/\/.+/.test(o.url)){setSbMsg('Project URL은 https:// 로 시작해야 합니다.');return}if(/^sb_secret_/.test(o.key)||/service_role/i.test(o.key)){setSbMsg('Secret / service_role 키는 브라우저에 넣으면 안 됩니다. Publishable key(sb_publishable_...)를 사용하세요.');return}window.__sbWhy=null;window.__sbCsp=null;try{localStorage.setItem(SBK,JSON.stringify(o))}catch(e){setSbMsg('이 브라우저에 저장하지 못했습니다.');return}setSbMsg('연결을 확인하는 중입니다. 클라우드가 비어 있으면 이 기기의 데이터를 처음으로 올립니다.');setSyncKey(k=>k+1)}}><Ic n="Check"/>저장 및 연결</button></div>
+    </div></div>}
+    {lgOpen&&<div className="mask" onClick={()=>setLgOpen(false)}><form className="modal lgm" onClick={e=>e.stopPropagation()} onSubmit={doLogin}>
+      <div className="row"><h3 style={{flex:1}}>클라우드 로그인</h3><button type="button" className="s mh" aria-label="닫기" onClick={()=>setLgOpen(false)}><Ic n="X"/></button></div>
+      <label className="fl">이메일<input type="email" autoComplete="username" autoFocus required value={lgF.email} onChange={e=>setLgF({...lgF,email:e.target.value})}/></label>
+      <label className="fl">비밀번호<input type="password" autoComplete="current-password" required value={lgF.pw} onChange={e=>setLgF({...lgF,pw:e.target.value})}/></label>
+      {lgErr&&<div className="warn" role="alert" style={{marginTop:8}}>{lgErr}</div>}
+      <div className="row" style={{marginTop:12}}><span style={{flex:1}}/><button className="pri" disabled={lgBusy}>{lgBusy?'확인 중…':'로그인'}</button></div>
+    </form></div>}
+    {sbAsk&&<div className="mask"><div className="modal lgm" role="dialog" aria-label="사용할 데이터 선택">
+      <h3 style={{marginBottom:8}}>어느 데이터를 쓸까요?</h3>
+      <div className="mu" style={{marginBottom:12}}>클라우드와 이 기기의 내용이 다릅니다. 고르지 않은 쪽은 선택한 내용으로 바뀝니다.</div>
+      <div className="kv"><span>클라우드 마지막 저장</span><b>{new Date(sbAsk.ct).toLocaleString('ko-KR')}</b></div>
+      <div className="kv"><span>이 기기 마지막 수정</span><b>{new Date(sbAsk.lt).toLocaleString('ko-KR')}</b></div>
+      <button className="pri w" onClick={()=>sbAsk.r('cloud')}>클라우드 데이터 불러오기</button><button className="w" onClick={()=>sbAsk.r('local')}>이 기기 데이터로 덮어쓰기</button>
     </div></div>}
     {libOpen&&<div className="mask" onClick={()=>setLibOpen(false)}><div className="modal" onClick={e=>e.stopPropagation()}>
       <div className="row"><h3 style={{flex:1}}>내 교재 보관함</h3><button className="s mh" onClick={()=>setLibOpen(false)}><Ic n="X"/></button></div>
