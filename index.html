@@ -979,6 +979,11 @@ const ICONS={"MoreHorizontal": "M5 12h.01M12 12h.01M19 12h.01","CheckSquare": "m
 const Ic=({n,s=14,...p})=>{const d=ICONS[n];return d?<svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flex:'none'}} {...p}><path d={d}/></svg>:null};
 const normTodo=a=>a.filter(x=>x&&typeof x.t==='string'&&x.t.trim()).map(x=>({id:x.id||uid(),t:x.t,done:!!x.done,at:+x.at||Date.now(),...(x.done?{completedAt:+x.completedAt||Date.now()}:{})}));
 const TODO_TTL=7*24*60*60*1000;
+/* To-Do 동기화: 기기마다 처음 한 번만 id 기준으로 합칩니다(같은 id는 완료된 쪽). 합치기 완료 표시는 클라우드 저장까지 성공한 뒤에 남깁니다. */
+const TODO_MG='tcur_todo_synced';
+const todoMerged=()=>{try{return localStorage.getItem(TODO_MG)==='1'}catch(e){return false}};
+const todoLive=a=>{const now=Date.now();return(a||[]).filter(x=>!(x.done&&x.completedAt&&now-x.completedAt>=TODO_TTL))};
+const todoJoin=(a,b)=>{const m=new Map();[...(a||[]),...(b||[])].forEach(x=>{const o=m.get(x.id);if(!o||(!o.done&&x.done))m.set(x.id,x)});return[...m.values()]};
 const normState=s=>{const cl={};Object.values((s&&s.classes)||{}).forEach(c=>{cl[c.id]=norm(c)});const ks=Object.keys(cl);return ks.length?{classes:cl,cur:cl[s.cur]?s.cur:ks[0],tt:normTT(s.tt,cl),ex:normEx(s.ex),gv:normGv(s.gv),gc:normGc(s.gc),...(Array.isArray(s.todo)?{todo:normTodo(s.todo)}:{})}:null};
 /* ───── Supabase REST 직접 연동 (외부 라이브러리 없이 fetch) : 이 기기 localStorage 'tcur_sb' 에 접속 정보 저장 ───── */
 const SBK='tcur_sb',SB_TB='jindo_data',SB_DEF={url:'https://jyezibmfxxwfjhtbxefs.supabase.co',key:'sb_publishable_42bvSP4YcHzFufg9hTd42A_AO9YsCW1',room:'my-academy'};
@@ -1105,7 +1110,7 @@ function App(){
   const tdAdd=()=>{const t=tdIn.trim();if(!t){const el=document.getElementById('tdin');if(el)el.focus();return}tdSet(a=>[...a,{id:uid(),t,done:false,at:Date.now()}]);setTdIn('')};
   const tdTog=id=>tdSet(a=>a.map(x=>x.id===id?(x.done?{id:x.id,t:x.t,done:false,at:x.at}:{...x,done:true,completedAt:Date.now()}):x));
   const tdDel=id=>tdSet(a=>a.filter(x=>x.id!==id));
-  useEffect(()=>{const run=()=>setSt(s=>{if(!Array.isArray(s.todo))return s;const now=Date.now(),k=s.todo.filter(x=>!(x.done&&x.completedAt&&now-x.completedAt>=TODO_TTL));return k.length===s.todo.length?s:{...s,todo:k}});run();const iv=setInterval(run,36e5);return()=>clearInterval(iv)},[]);
+  useEffect(()=>{const run=()=>setSt(s=>{if(!Array.isArray(s.todo))return s;const k=todoLive(s.todo);if(k.length===s.todo.length)return s;SR.current.applying=true; /* 자동 정리는 사용자의 수정이 아니므로 수정 시각을 올리지 않음 */return{...s,todo:k}});run();const iv=setInterval(run,36e5);return()=>clearInterval(iv)},[]);
   const upd=f=>setSt(s=>({...s,classes:{...s.classes,[s.cur]:fixC(f(fixC(s.classes[s.cur])))}}));
   const [pvOpen,setPvOpen]=useState(false),[xh,setXh]=useState(null),[chgEd,setChgEd]=useState(null),[ttRef,setTtRef]=useState('');
   const set=(k,v)=>upd(x=>({...x,[k]:v}));
@@ -1117,19 +1122,25 @@ function App(){
   const upTT=f=>setSt(s=>{const tt=f(s.tt);return{...s,tt,classes:syncWd(s.classes,tt)}});
   const [cpre,setCpre]=useState(()=>{try{const a=JSON.parse(localStorage.getItem('cornerPresets'));return Array.isArray(a)?a:[]}catch(e){return[]}}),[cpName,setCpName]=useState(''),[cpAsk,setCpAsk]=useState(false);
   SR.current.st=st;SR.current.lib=lib;SR.current.cp=cpre;
-  const applyRemote=(o)=>{const n=normState(o.st);if(!n)return;try{const cur=localStorage.getItem('tcur_v2');if(cur)localStorage.setItem('tcur_prebak',cur)}catch(e){}SR.current.applying=true;SR.current.ts=o.ts;setSt(s=>({...n,todo:n.todo||s.todo,cur:n.classes[s.cur]?s.cur:n.cur}));if(Array.isArray(o.lib))setLib(o.lib);if(Array.isArray(o.cp))setCpre(o.cp);try{localStorage.setItem('tcur_ts',String(o.ts))}catch(e){}};
-  const pushCloud=async(ts)=>{const R=SR.current;if(!R.be)return;if(R.busy){R.dirty=true;return}R.busy=true;setSync('saving');
-    try{do{R.dirty=false;const t=ts||Date.now();R.ts=t;await saveCloud(R.be,{ts:t,st:{classes:R.st.classes,tt:R.st.tt,ex:R.st.ex,gv:R.st.gv,gc:R.st.gc,cur:R.st.cur},lib:R.lib,cp:R.cp});ts=0}while(R.dirty);setSync('ok')}catch(e){setSync('local');if(R.be&&R.be.name==='supabase'){if(e&&e.message===SB_LOGIN){R.ready=false;setSbStat('login')}else setSbStat('fail:'+(e&&e.message||e))}}R.busy=false};
+  const applyRemote=(o)=>{const n=normState(o.st);if(!n)return;try{const cur=localStorage.getItem('tcur_v2');if(cur)localStorage.setItem('tcur_prebak',cur)}catch(e){}SR.current.applying=true;SR.current.ts=o.ts;setSt(s=>({...n,todo:todoLive(!n.todo?s.todo:todoMerged()?n.todo:todoJoin(n.todo,s.todo)),cur:n.classes[s.cur]?s.cur:n.cur}));if(Array.isArray(o.lib))setLib(o.lib);if(Array.isArray(o.cp))setCpre(o.cp);try{localStorage.setItem('tcur_ts',String(o.ts))}catch(e){}};
+  const cloudObj=(ts,todo)=>{const R=SR.current;return{ts,st:{classes:R.st.classes,tt:R.st.tt,ex:R.st.ex,gv:R.st.gv,gc:R.st.gc,todo:todo||R.st.todo||[],cur:R.st.cur},lib:R.lib,cp:R.cp}};
+  const pushCloud=async(ts,obj)=>{const R=SR.current;if(!R.be)return;if(R.busy){R.dirty=true;return}R.busy=true;setSync('saving');
+    try{do{R.dirty=false;const t=ts||Date.now();R.ts=t;await saveCloud(R.be,obj||cloudObj(t));ts=0;obj=null}while(R.dirty);setSync('ok');try{localStorage.setItem(TODO_MG,'1')}catch(e){}}catch(e){setSync('local');if(R.be&&R.be.name==='supabase'){if(e&&e.message===SB_LOGIN){R.ready=false;setSbStat('login')}else setSbStat('fail:'+(e&&e.message||e))}}R.busy=false};
   const[syncKey,setSyncKey]=useState(0),[sbStat,setSbStat]=useState('off'),[sbOpen,setSbOpen]=useState(false),[sbF,setSbF]=useState({url:'',key:'',room:'my-academy'}),[sbMsg,setSbMsg]=useState(''),[lgOpen,setLgOpen]=useState(false),[lgF,setLgF]=useState({email:'',pw:''}),[lgErr,setLgErr]=useState(''),[lgBusy,setLgBusy]=useState(false),[sbAsk,setSbAsk]=useState(null);
   useEffect(()=>{let stop=null,dead=false;(async()=>{const R=SR.current;R.ready=false;R.be=null;setSync('init');const be=await pickBE();if(dead)return;setSbStat(window.__sbS||'off');setSbMsg('');
     if(!be){setSync('local');R.ready=false;return}
     try{const cloud=await loadCloud(be),lts=+(localStorage.getItem('tcur_ts')||0);if(dead)return;R.be=be;
+      /* To-Do: 첫 연결이면 양쪽을 합치고, 클라우드에 todo가 없으면(구버전 저장) 이 기기 것을 올린다. 반·교재·일정은 기존 선택 규칙 그대로 */
+      const ct=cloud&&cloud.st&&Array.isArray(cloud.st.todo)?normTodo(cloud.st.todo):null,mgTodo=()=>!todoMerged()||!ct?todoLive(todoJoin(ct,R.st.todo)):null;
+      const useCloud=async()=>{const mg=mgTodo(),o=mg?{...cloud,ts:Date.now(),st:{...cloud.st,todo:mg}}:cloud;applyRemote(o);R.ready=true;if(mg)await pushCloud(o.ts,o);else setSync('ok')};
+      const useLocal=async()=>{const mg=mgTodo();R.ready=true;if(!mg){await pushCloud(lts);return}
+        const t=Date.now(),o=cloudObj(t,mg);R.applying=true;setSt(s=>({...s,todo:todoJoin(mg,s.todo)}));try{localStorage.setItem('tcur_ts',String(t))}catch(e){}await pushCloud(t,o)};
       if(!cloud){R.ready=true;await pushCloud(Date.now())}
-      else if(cloud.ts>=lts){applyRemote(cloud);R.ready=true;setSync('ok')}
+      else if(cloud.ts>=lts)await useCloud();
       else if(R.fresh){ /* 로그인 직후인데 이 기기 쪽이 더 최신: 덮어쓰지 않고 먼저 묻는다 */
         const pick=await new Promise(r=>setSbAsk({ct:cloud.ts,lt:lts,r}));setSbAsk(null);if(dead)return;
-        if(pick==='cloud'){applyRemote(cloud);R.ready=true;setSync('ok')}else{R.ready=true;await pushCloud(lts)}}
-      else{R.ready=true;await pushCloud(lts)}
+        if(pick==='cloud')await useCloud();else await useLocal()}
+      else await useLocal();
       R.fresh=false;stop=be.watch(async m=>{if(!m||m.ts===SR.current.ts||SR.current.busy)return;try{const c=await loadCloud(be);if(c&&c.ts!==SR.current.ts){applyRemote(c);setSync('ok')}}catch(e){}})
     }catch(e){setSync('local')}})();return()=>{dead=true;try{stop&&stop()}catch(e){}}},[syncKey]);
   useEffect(()=>{const R=SR.current,ts=Date.now();try{localStorage.setItem('tcur_v2',JSON.stringify(st));localStorage.setItem('savedTextbooks',JSON.stringify(lib));localStorage.setItem('cornerPresets',JSON.stringify(cpre))}catch(e){}
