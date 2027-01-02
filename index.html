@@ -1545,12 +1545,18 @@ function App(){
   const startEdit=()=>{setSnap(JSON.stringify({d:(c.days[modal]||null),all:c.days}));setMEdit(true)};
   const cancelEdit=()=>{const o=snap?JSON.parse(snap):null;upd(x=>({...x,days:o?o.all:x.days}));setMEdit(false);setSnap(null)};
   const [banner,setBanner]=useState(''),[nbSel,setNbSel]=useState(''),[nbPg,setNbPg]=useState(''),[libFrom,setLibFrom]=useState(null),[lk,setLk]=useState(null);
+  /* 지워질 이후 직접 수정 목록 (clrLater가 지우는 항목과 동일) */
+  const [clrQ,setClrQ]=useState(null);
+  const lostOf=(k,ids)=>{const out=[],rg=v=>(v.s??'')+'~'+(v.e??'')+'쪽';Object.keys(c.days).filter(d=>d>k).sort().forEach(d=>ids.forEach(id=>{const o=c.days[d]||{},b=c.books.find(z=>z.id===id);if(!b)return;const hw=b.course==='hw';
+    [['pg',hw?'숙제':'진도',v=>hw&&b.hwcfg.unit==='item'?rg(v).replace('쪽','번'):rg(v)],['label','진도',v=>v],['cut','진도',()=>'수업 끝 지점 직접 지정'],['hw','숙제',v=>v],['hwR','숙제',rg],['hwEnd','숙제',v=>'끝 '+v]].forEach(([f,t,s])=>{const v=(o[f]||{})[id];if(v!==undefined&&v!==null)out.push({d,b:b.name,t,v:String(s(v)).trim()||'(비워 둠)'})})}));return out};
+  const askClr=(k,ids,go)=>{const items=ids.length?lostOf(k,ids):[];if(items.length)setClrQ({items,go});else go()};
   const saveEdit=()=>{const k=modal,o0=snap?JSON.parse(snap).d:null,pg0=(o0&&o0.pg)||{},pg1=((c.days[k]||{}).pg)||{},ids=Object.keys(pg1).concat(Object.keys(pg0)).filter((b,i,a)=>a.indexOf(b)===i&&JSON.stringify(pg0[b]||null)!==JSON.stringify(pg1[b]||null));
-    let n=0;
+    const fin2=()=>{let n=0;
     if(ids.length){const days=clrLater(c.days,k,ids);
       const c2={...c,days},B2=build(c2);n=B2.list.filter(z=>z.k>k&&z.type==='reg'&&ids.some(b=>B2.per[b]&&B2.per[b].res[z.k])).length;
-      upd(x=>({...x,days}));setBanner('수정 반영 완료: 이후 '+n+'회 수업 일정이 재계산되었습니다');setTimeout(()=>setBanner(''),4500)}
+      upd(x=>({...x,days:clrLater(x.days,k,ids)}));setBanner('수정 반영 완료: 이후 '+n+'회 수업 일정이 재계산되었습니다');setTimeout(()=>setBanner(''),4500)}
     setMEdit(false);setSnap(null)};
+    askClr(k,ids,fin2)};
   const setPrep=(k,f,val)=>{const p={...((c.days[k]||{}).prep||{}),[f]:val};Object.keys(p).forEach(q=>{if(!p[q])delete p[q]});setDay(k,{prep:Object.keys(p).length?p:undefined})};
   /* 날짜별 개별 추가 과제: days[날짜].xhw=[{id,t}] — 자동 진도·과제 계산과 무관, 해당 날짜에만 유지 */
   const xhItems=k=>((c.days[k]||{}).xhw)||[];
@@ -1598,22 +1604,23 @@ function App(){
       {!bk.hwEntries.length&&<tr><td colSpan={5} className="mu">등록된 항목이 없습니다. 아래 [항목 추가]로 [소단원명 | 시작쪽 | 끝쪽]을 직접 입력할 수 있습니다.</td></tr>}</tbody></table></div>
     <button style={{marginTop:8}} onClick={()=>upBook(bk.id,b=>({...b,hwEntries:[...b.hwEntries,{id:uid(),name:'',s:1,e:1}]}))}><Ic n="Plus"/>항목 추가</button></div>;
   const clrLater=(days,k,ids)=>{const out={};Object.keys(days).forEach(d=>{let o={...days[d]};if(d>k){['pg','label','hw','hwR','hwEnd','cut'].forEach(f=>{if(o[f]){const m={...o[f]};ids.forEach(b=>delete m[b]);if(Object.keys(m).length)o[f]=m;else delete o[f]}});}if(Object.keys(o).length)out[d]=o});return out};
-  const setPg=(k,bid,part,val)=>{const n=parseInt(val,10);upd(x=>{const days=clrLater(x.days,k,[bid]),o={...(days[k]||{})},m={...(o.pg||{})},cu={...(m[bid]||{})};if(isNaN(n))delete cu[part];else cu[part]=n;if(Object.keys(cu).length)m[bid]=cu;else delete m[bid];if(Object.keys(m).length)o.pg=m;else delete o.pg;if(Object.keys(o).length)days[k]=o;else delete days[k];return{...x,days}})};
+  /* 쪽수 입력·[자동] 중에는 이후 직접 수정을 지우지 않는다. 지우기는 저장할 때 askClr 확인 뒤에만 */
+  const setPg=(k,bid,part,val)=>{const n=parseInt(val,10);upd(x=>{const days={...x.days},o={...(days[k]||{})},m={...(o.pg||{})},cu={...(m[bid]||{})};if(isNaN(n))delete cu[part];else cu[part]=n;if(Object.keys(cu).length)m[bid]=cu;else delete m[bid];if(Object.keys(m).length)o.pg=m;else delete o.pg;if(Object.keys(o).length)days[k]=o;else delete days[k];return{...x,days}})};
   const setPgOld=(k,bid,part,val)=>{const m={...((c.days[k]||{}).pg||{})},cu={...(m[bid]||{})};const n=parseInt(val,10);if(isNaN(n))delete cu[part];else cu[part]=n;if(Object.keys(cu).length)m[bid]=cu;else delete m[bid];setDay(k,{pg:Object.keys(m).length?m:undefined})};
   const pgWhere=(b,p)=>{const r=(b.rows||[]).filter(z=>+z.s<=p&&p<=Math.max(+z.s,+z.e||+z.s)).sort((a,z)=>(+z.s)-(+a.s))[0];return r?((r.unit||'').trim()+' · '+(r.corner||'').trim()):'해당 쪽 없음'};
   const PgEdit=(b,x,mo)=>{const rt=x.s.rt,ov=(mo.pg||{})[b.id]||{},sv=ov.s!==undefined?ov.s:rt.ps,ev=ov.e!==undefined?ov.e:rt.pe;
     return <div><div className="row" style={{alignItems:'center',gap:6}}><input type="number" style={{width:80}} value={sv} placeholder="시작" onChange={e=>setPg(modal,b.id,'s',e.target.value)}/>p<span>~</span><input type="number" style={{width:80}} value={ev} placeholder="끝" onChange={e=>setPg(modal,b.id,'e',e.target.value)}/>p
-      {(ov.s!==undefined||ov.e!==undefined)&&<button className="s" onClick={()=>upd(x=>{const days={...x.days},o={...(days[modal]||{})},m={...(o.pg||{})};delete m[b.id];if(Object.keys(m).length)o.pg=m;else delete o.pg;if(Object.keys(o).length)days[modal]=o;else delete days[modal];return{...x,days:clrLater(days,modal,[b.id])}})}><Ic n="RefreshCw" s={11}/>자동</button>}</div>
+      {(ov.s!==undefined||ov.e!==undefined)&&<button className="s" onClick={()=>upd(x=>{const days={...x.days},o={...(days[modal]||{})},m={...(o.pg||{})};delete m[b.id];if(Object.keys(m).length)o.pg=m;else delete o.pg;if(Object.keys(o).length)days[modal]=o;else delete days[modal];return{...x,days}})}><Ic n="RefreshCw" s={11}/>자동</button>}</div>
       <div className="mu" style={{marginTop:4}}>{pgWhere(b,+sv)}{+sv!==+ev&&<> ~ {pgWhere(b,+ev)}</>}</div></div>};
   const linkAfter=(prev,next)=>{const chain=id=>{let g=0;while(id&&g++<20){if(id===next)return true;const b=c.books.find(z=>z.id===id);id=b&&b.after}return false};
     if(prev&&chain(prev)){setMsg('순서가 서로 꼬여서 연결할 수 없습니다.');return}
     upd(x=>({...x,books:x.books.map(b=>b.id===next?{...b,after:prev||undefined,from:prev?undefined:b.from}:b)}));setLk(null);if(prev)setMsg('교재 순서를 연결했습니다. 앞 교재가 끝난 다음 수업일부터 자동으로 이어집니다.')};
   const NextBook=mi=>{const cand=c.books.map((b,i)=>({b,x:mi.books[i]})).filter(z=>z.b.course!=='hw'&&!z.x.s&&!z.x.off);
     const any=mi.books.some((x,i)=>x.s&&c.books[i].course!=='hw'),sel=cand.find(z=>z.b.id===nbSel)||cand[0];
-    const go=()=>{if(!sel)return;const id=sel.b.id,n=parseInt(nbPg,10);
+    const go=()=>{if(!sel)return;const id=sel.b.id,n=parseInt(nbPg,10);askClr(modal,[id],()=>{
       upd(x=>{let days=clrLater(x.days,modal,[id]);const o={...(days[modal]||{})},pg={...(o.pg||{})};if(!isNaN(n))pg[id]={s:n};else delete pg[id];if(Object.keys(pg).length)o.pg=pg;else delete o.pg;if(Object.keys(o).length)days[modal]=o;else delete days[modal];
         return{...x,days,books:x.books.map(b=>b.id===id?{...b,from:modal,after:undefined}:b)}});
-      setMsg('"'+sel.b.name+'" 교재를 '+modal+'부터 시작합니다. 이후 일정이 이어서 채워집니다.');setNbPg('')};
+      setMsg('"'+sel.b.name+'" 교재를 '+modal+'부터 시작합니다. 이후 일정이 이어서 채워집니다.');setNbPg('')})};
     return <details className="bpanel" style={{'--bc':'var(--tx)'}} open={!any}><summary style={{cursor:'pointer',fontWeight:600}}><Ic n="Library" s={13}/> 다음 교재 이어서 나가기</summary>
       {cand.length?<><div className="row" style={{marginTop:6}}><select value={sel.b.id} onChange={e=>setNbSel(e.target.value)}>{cand.map(z=><option key={z.b.id} value={z.b.id}>{z.b.name} ({CRS[z.b.course]})</option>)}</select>
         <input type="number" style={{width:110}} placeholder="시작쪽(선택)" value={nbPg} onChange={e=>setNbPg(e.target.value)}/></div>
@@ -1646,7 +1653,7 @@ function App(){
     <div className="mr"><span className="pb hwk"><Ic n="PenLine" s={11}/>{x.hr||'배정 없음(완료)'}</span><span className="mu">{x.hs?(x.hs.we?'주말 포함 분량':'평일 분량'):''}</span></div>
     <label className="f"><Ic n="Pencil"/>오늘 과제 범위 <span className="mu">(고치면 다음 수업일부터 끝 {b.hwcfg.unit==='item'?'번호':'쪽'}+1부터 평일/주말 규칙으로 자동 재계산)</span></label>
     <div className="row" style={{alignItems:'center',gap:6}}><input type="number" style={{width:80}} value={((mo.pg||{})[b.id]||{}).s??(x.hs?x.hs.a:'')} placeholder="시작" onChange={e=>setPg(modal,b.id,'s',e.target.value)}/>{b.hwcfg.unit==='item'?'번':'p'}<span>~</span><input type="number" style={{width:80}} value={((mo.pg||{})[b.id]||{}).e??(x.hs?x.hs.e:'')} placeholder="끝" onChange={e=>setPg(modal,b.id,'e',e.target.value)}/>{b.hwcfg.unit==='item'?'번':'p'}
-      {(mo.pg||{})[b.id]&&<button className="s" onClick={()=>upd(y=>{const days={...y.days},o={...(days[modal]||{})},m={...(o.pg||{})};delete m[b.id];if(Object.keys(m).length)o.pg=m;else delete o.pg;if(Object.keys(o).length)days[modal]=o;else delete days[modal];return{...y,days:clrLater(days,modal,[b.id])}})}><Ic n="RefreshCw" s={11}/>자동</button>}</div></div>;
+      {(mo.pg||{})[b.id]&&<button className="s" onClick={()=>upd(y=>{const days={...y.days},o={...(days[modal]||{})},m={...(o.pg||{})};delete m[b.id];if(Object.keys(m).length)o.pg=m;else delete o.pg;if(Object.keys(o).length)days[modal]=o;else delete days[modal];return{...y,days}})}><Ic n="RefreshCw" s={11}/>자동</button>}</div></div>;
   const OffPanel=b=><div className="bpanel" key={b.id} style={{'--bc':b.color}}><span className="bn" style={bkT(b.color)}>{b.name}</span> <span className="bd c-pre">{CRS[b.course]}</span><div className="mu">이 날은 {CRS[mi.course]} 수업일이라 이 교재는 진행하지 않습니다. (과정 전환으로 변경 가능)</div></div>;
   const DayExtras=()=>{if(!mi||mi.type==='off')return null;const od=mi.odt;return <>
     {mi.type==='reg'&&<div className="sec"><label className="f"><Ic n="Shuffle" s={13}/>오늘의 수업 과정 <span className="mu">(바꾸면 현행·선행 진도가 연쇄 재조정)</span></label>
@@ -1919,6 +1926,13 @@ function App(){
         <textarea rows={2} value={mo.memo||''} onChange={e=>setDay(modal,{memo:e.target.value})}/></div>}
       </div>}
       {mEdit&&<div className="row mft"><button onClick={()=>setDay(modal,{type:undefined,part:undefined,cut:undefined,label:undefined,hw:undefined,memo:undefined,course:undefined,dt:undefined,hwEnd:undefined,hwR:undefined,cmOff:undefined,cmText:undefined,pg:undefined})}><Ic n="RefreshCw"/>이 날짜 초기화</button><span style={{flex:1}}/><button onClick={cancelEdit}>취소</button><button className="pri" onClick={saveEdit}><Ic n="Check"/>저장 및 재계산</button></div>}
+    </div></div>}
+    {clrQ&&<div className="mask"><div className="modal lgm" role="alertdialog" aria-modal="true" aria-label="이후 직접 수정 삭제 확인">
+      <h3 style={{marginBottom:8}}>이후 직접 수정 {clrQ.items.length}건이 지워집니다</h3>
+      <div className="mu" style={{marginBottom:8}}>이 날짜부터 다시 계산하면 아래 내용이 자동 계산으로 바뀝니다.</div>
+      {clrQ.items.slice(0,5).map((z,i)=><div key={i} style={{padding:'6px 0',borderTop:'1px solid var(--bd,#e5e5e5)',overflowWrap:'anywhere'}}><div className="mu">{z.d.slice(5).replace('-','/')}({DOW[D(z.d).getDay()]}) · {z.b} · {z.t}</div><div>{z.v.length>80?z.v.slice(0,80)+'…':z.v}</div></div>)}
+      {clrQ.items.length>5&&<div className="mu" style={{paddingTop:6}}>외 {clrQ.items.length-5}건</div>}
+      <div className="row" style={{marginTop:12}}><span style={{flex:1}}/><button autoFocus onClick={()=>setClrQ(null)}>돌아가기</button><button className="pri" onClick={()=>{const f=clrQ.go;setClrQ(null);f()}}>지우고 재계산</button></div>
     </div></div>}
     {banner&&<div className="noprint" style={{position:'fixed',top:14,left:'50%',transform:'translateX(-50%)',zIndex:9999,background:'var(--tx)',color:'var(--bg)',padding:'10px 16px',borderRadius:10,boxShadow:'0 6px 20px rgba(0,0,0,.2)',fontWeight:600,fontSize:14,maxWidth:'92vw'}}><Ic n="Check" s={14}/> {banner}</div>}{AddMenu()}{EdModal()}{GvModal()}{ChgModal()}
   </div>;
